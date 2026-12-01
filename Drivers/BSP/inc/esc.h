@@ -22,6 +22,7 @@
 #define ESC_FB_LOW_PRED_BOUND 200 //200 ticks means 10ms
 #define THROTTLE_UP_BOUND 36 //ESC_PRD - ESC_INI_PWM_PRD - 1
 #define THROTTLE_LOW_BOUND 5 //ESC_INI_PWM_PRD
+#define advance_val 20 //advance value 
 
 typedef enum {
 	ESC_STATUS_ON = 0,

@@ -370,7 +370,7 @@ void FB_Channel1_handle()
 	//algo for trigger
 	if (esc_status == ESC_STATUS_LOW_STAB) {
 		//close-loop control
-		CNT_val_tmp = (CNT_val_tmp + CNT_val_tmp_cache * 3) >> 2;
+		CNT_val_tmp = (CNT_val_tmp + CNT_val_tmp_cache * 7) >> 3;
 		esc_config.fb_pred_timer_conf.Instance->CCR1 = (CNT_val_tmp * ESC_FB_LOW_PRED_BOUND) / standard_low_cross_period - 1;
 		//esc_config.fb_pred_timer_conf.Instance->CCR1 = ESC_FB_LOW_PRED_BOUND - 1;
 		CNT_val_tmp_cache = CNT_val_tmp;
@@ -394,7 +394,7 @@ void FB_Channel2_handle()
 	//algo for trigger
 	if (esc_status == ESC_STATUS_LOW_STAB) {
 		//close-loop control
-		CNT_val_tmp = (CNT_val_tmp + CNT_val_tmp_cache * 3) >> 2;
+		CNT_val_tmp = (CNT_val_tmp + CNT_val_tmp_cache * 7) >> 3;
 		esc_config.fb_pred_timer_conf.Instance->CCR1 = (CNT_val_tmp * ESC_FB_LOW_PRED_BOUND) / standard_low_cross_period - 1;
 		//esc_config.fb_pred_timer_conf.Instance->CCR1 = ESC_FB_LOW_PRED_BOUND - 1;
 		CNT_val_tmp_cache = CNT_val_tmp;
@@ -418,7 +418,7 @@ void FB_Channel3_handle()
 	//algo for trigger
 	if (esc_status == ESC_STATUS_LOW_STAB) {
 		//close-loop control
-		CNT_val_tmp = (CNT_val_tmp + CNT_val_tmp_cache * 3) >> 2;
+		CNT_val_tmp = (CNT_val_tmp + CNT_val_tmp_cache * 7) >> 3;
 		esc_config.fb_pred_timer_conf.Instance->CCR1 = (CNT_val_tmp * ESC_FB_LOW_PRED_BOUND) / standard_low_cross_period - 1;
 		//esc_config.fb_pred_timer_conf.Instance->CCR1 = ESC_FB_LOW_PRED_BOUND - 1;
 		CNT_val_tmp_cache = CNT_val_tmp;

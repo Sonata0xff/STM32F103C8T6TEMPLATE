@@ -24,8 +24,8 @@ typedef enum {
 } NscpCommStatus;
 
 typedef struct {
-	//send data
-	uint16_t data;
+	//send and receive data
+	volatile uint16_t data;
 	
 	//usr conf
 	uint32_t 							Channel; //sender

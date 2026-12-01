@@ -131,11 +131,20 @@ test case : esc
 #include "stm32f1xx_hal.h"
 #include "stm32f1xx_hal_conf.h"
 #include "esc.h"
+void Self_exti_base_Test();
+void Self_timer_base_Test();
+void Self_timer_pulse_base_Test();
 void ECS_DMAPeriodElapsedCplt(struct __DMA_HandleTypeDef * hdma);
 HAL_StatusTypeDef ECS_TIM_Base_Start_DMA_T(TIM_HandleTypeDef *htim, const uint32_t *pData, uint16_t Length);
 HAL_StatusTypeDef ECS_TIM_Base_Stop_DMA_T(TIM_HandleTypeDef *htim);
 void ESC_Test_Init();
-
+#endif
+#ifdef ESC_NSCP_SENDER_TEST
+#include "IIC.h"
+#include "OLED.h"
+#include "NSCP.h"
+#include "delay_counter.h"
+void ESC_NSCP_Sender_Test1();
 #endif
 //----------------------------------------------------
 #endif

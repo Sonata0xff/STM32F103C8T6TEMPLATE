@@ -13,6 +13,7 @@ int main()
 
 	//work code
 	ESC_Test_Init();
+	//ESC_NSCP_Sender_Test1();
 	
 	return 0;
 }

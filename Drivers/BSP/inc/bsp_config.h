@@ -28,4 +28,7 @@
 //#define NSCP_TEST
 //#define DELAY_COUNTER_TEST
 #define ESC_TEST
+//#define ESC_INNER_DEBUG_API_OPEN
+//#define ESC_NSCP_TEST
+//#define ESC_NSCP_SENDER_TEST
 #endif

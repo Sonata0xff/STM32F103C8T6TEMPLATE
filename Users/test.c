@@ -1506,6 +1506,476 @@ void Self_Timer_DMA_Re_Test()
 	while(1);
 }
 
+
+
+
+
+
+
+
+//-------------------------timer base test-------------------------
+uint16_t strike_array[6] = {0x0040, 0x0000, 0x0040, 0x0000, 0x0040, 0x0000};
+DMA_HandleTypeDef dma_tim_cc_conf = {
+	.Instance = DMA1_Channel6,
+	.Init.Direction = DMA_MEMORY_TO_PERIPH,
+	.Init.PeriphInc = DMA_PINC_DISABLE,
+	.Init.MemInc = DMA_MINC_ENABLE,
+	.Init.PeriphDataAlignment = DMA_PDATAALIGN_HALFWORD,
+	.Init.MemDataAlignment = DMA_MDATAALIGN_HALFWORD,
+	.Init.Mode = DMA_CIRCULAR,
+	.Init.Priority = DMA_PRIORITY_HIGH
+};
+TIM_HandleTypeDef tim_cc_conf = {
+	.Instance = TIM3,
+	.Init.Prescaler = 36000 - 1, //500us
+	.Init.CounterMode = TIM_COUNTERMODE_UP,
+	.Init.Period = 0xFFFF, //3s maybe
+	.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1,
+	.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE,
+	.Channel = HAL_TIM_ACTIVE_CHANNEL_1,
+	.hdma[TIM_DMA_ID_CC1] = &dma_tim_cc_conf
+};
+void Self_timer_base_Test()
+{
+	//output GPIO init
+	__HAL_RCC_GPIOA_CLK_ENABLE();
+	__HAL_RCC_GPIOB_CLK_ENABLE();
+	__HAL_RCC_DMA1_CLK_ENABLE();
+	__HAL_RCC_TIM3_CLK_ENABLE();
+	GPIO_InitTypeDef output_conf = {
+		.Mode = GPIO_MODE_OUTPUT_PP,
+		.Pin = GPIO_PIN_6,
+		.Pull = GPIO_NOPULL,
+		.Speed = GPIO_SPEED_FREQ_HIGH
+	};
+	HAL_GPIO_Init(GPIOA, &output_conf);
+	HAL_GPIO_Init(GPIOB, &output_conf);
+	HAL_GPIO_WritePin(GPIOA, GPIO_PIN_6, GPIO_PIN_RESET);//low status
+	HAL_GPIO_WritePin(GPIOB, GPIO_PIN_6, GPIO_PIN_RESET);
+	//timer output compare init
+	HAL_TIM_OC_Init(&tim_cc_conf);
+	//dma init
+	HAL_DMA_Init(&dma_tim_cc_conf);
+	__HAL_LINKDMA((&tim_cc_conf), hdma[TIM_DMA_ID_CC1], (dma_tim_cc_conf));
+	//dma start
+	HAL_DMA_Start(&dma_tim_cc_conf, (uint32_t)strike_array, (uint32_t)&GPIOB->ODR, 6);
+	//timer start
+	__HAL_TIM_ENABLE_DMA(&tim_cc_conf, TIM_DMA_CC1);
+	TIM3->CCMR1 &= (~TIM_CCMR1_OC1PE);//shutdown preload
+	HAL_TIM_OC_Start(&tim_cc_conf, TIM_CHANNEL_1);
+	TIM3->SR &= (~TIM_SR_CC1IF);//reset interrupt signal
+	uint16_t tmp_val = 0;
+	//test loop
+	while(1) {
+		HAL_Delay(5);
+		tmp_val = TIM3->CNT;
+		TIM3->CCR1 = tmp_val + tmp_val;//set upper line
+		while(!(TIM3->SR & TIM_SR_CC1IF));//wait for signal
+		TIM3->CNT = 0;//reset counter
+		TIM3->SR &= (~TIM_SR_CC1IF);
+		HAL_GPIO_TogglePin(GPIOA, GPIO_PIN_6);//output mock
+	}
+	
+}
+//-------------------------timer base test end---------------------
+
+
+
+
+
+
+
+
+
+//-------------------------timer pulse test-------------------------
+uint16_t strike_opm_array[6] = {0x2, 0x2, 0x2, 0x2, 0x2, 0x2};
+//uint16_t strike_opm_array[6] = {0x0040, 0x0040, 0x0040, 0x0040, 0x0040, 0x0040};
+typedef struct {
+	uint32_t arr_value;
+	uint32_t ccr_value;
+} TEST_PeriodTyepDef;
+//self start  and abort func
+HAL_StatusTypeDef TEST_HAL_TIM_OC_Start_IT(TIM_HandleTypeDef *htim, uint32_t Channel, TEST_PeriodTyepDef* period_ins)
+{
+  /* Check the parameters */
+  assert_param(IS_TIM_CCX_INSTANCE(htim->Instance, Channel));
+
+  /* Check the TIM channel state */
+  if (TIM_CHANNEL_STATE_GET(htim, Channel) != HAL_TIM_CHANNEL_STATE_READY)
+  {
+    return HAL_ERROR;
+  }
+	
+  /* Set the TIM channel state */
+  TIM_CHANNEL_STATE_SET(htim, Channel, HAL_TIM_CHANNEL_STATE_BUSY);
+	//shutdown preload
+  htim->Instance->CCMR1 &= (~TIM_CCMR1_OC1PE);
+	//reset counter
+	htim->Instance->CNT = 0;
+	//reset period
+	htim->Instance->ARR = period_ins->arr_value;
+	switch (Channel) {
+		case TIM_CHANNEL_1:
+			htim->Instance->CCR1 = period_ins->ccr_value;
+			break;
+		case TIM_CHANNEL_2:
+			htim->Instance->CCR2 = period_ins->ccr_value;
+			break;
+		case TIM_CHANNEL_3:
+			htim->Instance->CCR3 = period_ins->ccr_value;
+			break;
+		case TIM_CHANNEL_4:
+			htim->Instance->CCR4 = period_ins->ccr_value;
+			break;
+		default:
+			return HAL_ERROR;
+	}
+	//clear interupt flag
+	__HAL_TIM_CLEAR_FLAG(htim, TIM_FLAG_UPDATE);
+	//interrupt enable
+	__HAL_TIM_ENABLE_IT(htim, TIM_IT_UPDATE);
+	//open opm
+	htim->Instance->CR1 |= TIM_OPMODE_SINGLE;
+	
+	
+   /* Enable the Output compare channel */
+  TIM_CCxChannelCmd(htim->Instance, Channel, TIM_CCx_ENABLE);
+	//start timer
+	__HAL_TIM_ENABLE(htim);
+	
+  /* Return function status */
+  return HAL_OK;
+} 
+
+void OC_IT_Fast_Restart(TIM_HandleTypeDef *htim, uint32_t Channel, TEST_PeriodTyepDef* period_ins)
+{
+	//set channel status
+	TIM_CHANNEL_STATE_SET(htim, Channel, HAL_TIM_CHANNEL_STATE_BUSY);
+	//reset counter
+	htim->Instance->CNT = 0;
+	//reset period
+	htim->Instance->ARR = period_ins->arr_value;
+	switch (Channel) {
+		case TIM_CHANNEL_1:
+			htim->Instance->CCR1 = period_ins->ccr_value;
+			break;
+		case TIM_CHANNEL_2:
+			htim->Instance->CCR2 = period_ins->ccr_value;
+			break;
+		case TIM_CHANNEL_3:
+			htim->Instance->CCR3 = period_ins->ccr_value;
+			break;
+		case TIM_CHANNEL_4:
+			htim->Instance->CCR4 = period_ins->ccr_value;
+			break;
+		default:
+			break;
+	}
+	//clear interupt flag
+	__HAL_TIM_CLEAR_FLAG(htim, TIM_FLAG_UPDATE);
+	//interrupt enable
+	__HAL_TIM_ENABLE_IT(htim, TIM_IT_UPDATE);
+	//start timer
+	__HAL_TIM_ENABLE(htim);
+}
+
+HAL_StatusTypeDef TEST_HAL_TIM_OC_Stop_IT(TIM_HandleTypeDef *htim, uint32_t Channel)
+{
+  /* Check the parameters */
+  assert_param(IS_TIM_CCX_INSTANCE(htim->Instance, Channel));
+	
+	//disable interrupt
+	 __HAL_TIM_DISABLE_IT(htim, TIM_IT_UPDATE);
+	
+  /* Disable the Output compare channel */
+  TIM_CCxChannelCmd(htim->Instance, Channel, TIM_CCx_DISABLE);
+
+  if (IS_TIM_BREAK_INSTANCE(htim->Instance) != RESET)
+  {
+    /* Disable the Main Output */
+    __HAL_TIM_MOE_DISABLE(htim);
+  }
+
+  /* Disable the Peripheral */
+  __HAL_TIM_DISABLE(htim);
+
+  /* Set the TIM channel state */
+  TIM_CHANNEL_STATE_SET(htim, Channel, HAL_TIM_CHANNEL_STATE_READY);
+  
+
+  /* Return function status */
+  return HAL_OK;
+}
+
+DMA_HandleTypeDef opm_dma_conf = {
+	.Instance = DMA1_Channel1,
+	.Init.Direction = DMA_MEMORY_TO_PERIPH,
+	.Init.PeriphInc = DMA_PINC_DISABLE,
+	.Init.MemInc = DMA_MINC_ENABLE,
+	.Init.PeriphDataAlignment = DMA_PDATAALIGN_HALFWORD,
+	.Init.MemDataAlignment = DMA_MDATAALIGN_HALFWORD,
+	.Init.Mode = DMA_CIRCULAR,
+	.Init.Priority = DMA_PRIORITY_HIGH
+};
+
+TIM_HandleTypeDef timer_pulse_conf = {
+	.Instance = TIM4,
+	.Init = {
+		.Prescaler = 36000 - 1,//500us
+		.CounterMode = TIM_COUNTERMODE_UP,
+		.Period = 30 - 1, //15ms
+		.ClockDivision = TIM_CLOCKDIVISION_DIV1,
+		.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE,
+	},
+	.Channel = HAL_TIM_ACTIVE_CHANNEL_1,
+	.hdma[TIM_DMA_ID_CC1] = &opm_dma_conf,
+};
+
+EXTI_HandleTypeDef input_handle;
+EXTI_ConfigTypeDef input_handle_conf = {
+		.GPIOSel = EXTI_GPIOA,
+		.Line = EXTI_LINE_1,
+		.Mode = EXTI_MODE_INTERRUPT,
+		.Trigger = EXTI_TRIGGER_FALLING,
+};
+GPIO_InitTypeDef input_gpio = {
+		.Mode = GPIO_MODE_IT_FALLING,
+		.Pin = GPIO_PIN_1,
+		.Pull = GPIO_PULLUP,
+		.Speed = GPIO_SPEED_FREQ_HIGH,
+};
+uint32_t exit_mask = 2;
+uint32_t enable_mask = 1;
+volatile unsigned char sig_status = 0;
+void input_Trigger_func()
+{
+	EXTI->IMR &= (~exit_mask);
+	TIM4->CR1 &= (~enable_mask);
+	__HAL_TIM_DISABLE_IT(&timer_pulse_conf, TIM_IT_UPDATE);
+	HAL_GPIO_TogglePin(GPIOA, GPIO_PIN_6);
+	sig_status = 1;
+}
+
+void Self_timer_pulse_base_Test()
+{
+	//RCC config
+	__HAL_RCC_GPIOA_CLK_ENABLE();
+	__HAL_RCC_GPIOB_CLK_ENABLE();
+	__HAL_RCC_TIM4_CLK_ENABLE();
+	__HAL_RCC_DMA1_CLK_ENABLE();
+	//gpio init
+	GPIO_InitTypeDef gpio_conf = {
+		.Pin = GPIO_PIN_6,
+		.Mode = GPIO_MODE_OUTPUT_PP,
+		.Pull = GPIO_NOPULL,
+		.Speed = GPIO_SPEED_FREQ_HIGH,
+	};
+	HAL_GPIO_Init(GPIOA, &gpio_conf);
+	HAL_GPIO_Init(GPIOB, &gpio_conf);
+	HAL_GPIO_Init(GPIOA, &input_gpio);
+	HAL_GPIO_WritePin(GPIOA, GPIO_PIN_6, GPIO_PIN_RESET);
+	HAL_GPIO_WritePin(GPIOB, GPIO_PIN_6, GPIO_PIN_RESET);
+	//timer init
+	TEST_PeriodTyepDef fast_conf = {
+		.arr_value = 30 - 1, //15ms
+		.ccr_value = 10,//5ms
+	};
+	HAL_TIM_OC_Init(&timer_pulse_conf);
+	//interrupt init
+	HAL_NVIC_SetPriorityGrouping(NVIC_PRIORITYGROUP_2);
+	HAL_NVIC_SetPriority(TIM4_IRQn, 1, 1);
+	HAL_NVIC_EnableIRQ(TIM4_IRQn);
+	HAL_NVIC_SetPriority(EXTI1_IRQn, 1, 1);
+	HAL_NVIC_EnableIRQ(EXTI1_IRQn);
+	//dma init
+	HAL_DMA_Init(&opm_dma_conf);
+	__HAL_LINKDMA((&timer_pulse_conf), hdma[TIM_DMA_ID_CC1], (opm_dma_conf));
+	//exti init
+	HAL_EXTI_SetConfigLine(&input_handle, &input_handle_conf);
+	EXTI->IMR &= (~exit_mask);
+	HAL_EXTI_RegisterCallback(&input_handle, HAL_EXTI_COMMON_CB_ID, input_Trigger_func);
+	EXTI->PR = 0xf;
+	//dma start
+	HAL_DMA_Start(&opm_dma_conf, (uint32_t)strike_opm_array, (uint32_t)&EXTI->IMR, 6);
+	//start timer
+	__HAL_TIM_ENABLE_DMA(&timer_pulse_conf, TIM_DMA_CC1);
+	TEST_HAL_TIM_OC_Start_IT(&timer_pulse_conf, TIM_CHANNEL_1, &fast_conf);
+	//start test
+	sig_status = 0;
+	/*while(1) {
+		while(!(TIM4->SR & TIM_SR_CC1IF));//wait for oc signal
+		while(HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_6) == GPIO_PIN_RESET);//wait for dma set
+		TIM4->SR &= (~TIM_SR_CC1IF);//reset siignal
+		//while(HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_6) == GPIO_PIN_SET);//wait for period
+		while(!sig_status);//wait for period
+		OC_IT_Fast_Restart(&timer_pulse_conf, TIM_CHANNEL_1, &fast_conf);//restart timer
+		sig_status = 0;
+	}*/
+	while(1) {
+		while(!(TIM4->SR & TIM_SR_CC1IF)) {
+			EXTI->PR = 0xf;
+		}//wait for oc signal
+		TIM4->SR &= (~TIM_SR_CC1IF);//reset siignal
+		while(!sig_status);//wait for period
+		OC_IT_Fast_Restart(&timer_pulse_conf, TIM_CHANNEL_1, &fast_conf);//restart timer
+		sig_status = 0;
+	}
+}
+
+//interrupt----period
+void TEST_HAL_TIM_IRQHandler(TIM_HandleTypeDef *htim)
+{
+	uint32_t itsource = htim->Instance->DIER;
+	uint32_t itflag   = htim->Instance->SR;
+  if (((itflag & (TIM_FLAG_UPDATE)) == (TIM_FLAG_UPDATE)) &&
+			((itsource & (TIM_IT_UPDATE)) == (TIM_IT_UPDATE)))
+  {
+		__HAL_TIM_CLEAR_FLAG(htim, TIM_FLAG_UPDATE);
+		HAL_TIM_PeriodElapsedCallback(htim);
+  }
+}
+/*void TIM4_IRQHandler()
+{
+	TEST_HAL_TIM_IRQHandler(&timer_pulse_conf);
+}
+void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
+{
+	//HAL_GPIO_WritePin(GPIOA, GPIO_PIN_6, GPIO_PIN_RESET);
+	EXTI->IMR &= (~exit_mask);
+	TIM4->CR1 &= (~enable_mask);
+	__HAL_TIM_DISABLE_IT(&timer_pulse_conf, TIM_IT_UPDATE);
+	HAL_GPIO_TogglePin(GPIOB, GPIO_PIN_6);
+	sig_status = 1;
+}
+//interrupt----trigger
+void EXTI1_IRQHandler()
+{
+	HAL_EXTI_IRQHandler(&input_handle);
+}*/
+
+//-------------------------timer pulse test end---------------------
+
+
+
+
+
+
+
+
+
+
+
+
+//-------------------------EXTI test---------------------------------
+EXTI_HandleTypeDef input_conf;
+//interrupt func
+void PendingFunc()
+{
+	HAL_GPIO_TogglePin(GPIOA, GPIO_PIN_6);
+}
+/*void EXTI1_IRQHandler()
+{
+	HAL_EXTI_IRQHandler(&input_conf);
+}*/
+void Self_exti_base_Test()
+{
+	__HAL_RCC_GPIOA_CLK_ENABLE();
+	//GPIO init
+	GPIO_InitTypeDef exti_gpio = {
+		.Mode = GPIO_MODE_IT_FALLING,
+		.Pin = GPIO_PIN_1,
+		.Pull = GPIO_PULLUP,
+		.Speed = GPIO_SPEED_FREQ_HIGH,
+	};
+	GPIO_InitTypeDef out_gpio = {
+		.Mode = GPIO_MODE_OUTPUT_PP,
+		.Pin = GPIO_PIN_6,
+		.Pull = GPIO_NOPULL,
+		.Speed = GPIO_SPEED_FREQ_HIGH,
+	};
+	HAL_GPIO_Init(GPIOA, &out_gpio);
+	HAL_GPIO_Init(GPIOA, &exti_gpio);
+	HAL_GPIO_WritePin(GPIOA, GPIO_PIN_6, GPIO_PIN_RESET);
+	//interrupt init
+	HAL_NVIC_SetPriorityGrouping(NVIC_PRIORITYGROUP_2);
+	HAL_NVIC_SetPriority(EXTI1_IRQn, 1, 1);
+	HAL_NVIC_EnableIRQ(EXTI1_IRQn);
+	//exti init
+	EXTI_ConfigTypeDef pExti_conf = {
+		.GPIOSel = EXTI_GPIOA,
+		.Line = EXTI_LINE_1,
+		.Mode = EXTI_MODE_INTERRUPT,
+		.Trigger = EXTI_TRIGGER_FALLING,
+	};
+	HAL_EXTI_SetConfigLine(&input_conf, &pExti_conf);
+	HAL_EXTI_RegisterCallback(&input_conf, HAL_EXTI_COMMON_CB_ID, PendingFunc);
+	//test start
+	uint32_t mask = 2;
+	EXTI->IMR |= mask;
+	//EXTI->IMR &= (~mask);
+	while(1);
+}
+//-------------------------EXTI test end-----------------------------
+
+
+//-------------------------ESC --- nscp collab test-------------------
+#ifdef ESC_NSCP_TEST
+#include "IIC.h"
+#include "OLED.h"
+#define PACKS_NUM 2000
+uint16_t data_cache_t[PACKS_NUM + 1];
+void ESC_NSCP_Recv_Test()
+{
+	//datas
+	char title[] = "Wrong at %";
+	char title2[] = "Check Fin";
+	uint16_t tmp = 0;
+	uint16_t cache = 0;
+	int piv = 0;
+	//OLED init
+	IIC1_Init(0, 0);
+	SetIIC_Comm_Mode(1);//Polling mode
+	OLED_Init();
+	OLED_TurnOn_Screen();
+	OLED_Flash_Screen(0);
+	//LED init
+	__HAL_RCC_GPIOC_CLK_ENABLE();
+	GPIO_InitTypeDef led_conf = {
+		.Mode = GPIO_MODE_OUTPUT_PP,
+		.Pin = GPIO_PIN_13,
+		.Pull = GPIO_NOPULL,
+		.Speed = GPIO_SPEED_FREQ_HIGH,
+	};
+	HAL_GPIO_Init(GPIOC, &led_conf);
+	HAL_GPIO_WritePin(GPIOC, GPIO_PIN_13, GPIO_PIN_RESET);
+	//ESC device config
+	ESC_APP_On();
+	//ESC device init& start
+	ESC_APP_Init();
+	//start test
+	while(1) {
+		cache = ESC_Get_Data_From_NSCP();
+		if (tmp != cache) {
+			tmp = cache;
+			data_cache_t[piv++] = tmp;
+		}
+		if (piv >= PACKS_NUM) break;
+		for (int i = 0; i < 100; i++);
+	}
+	tmp = 0x0001;
+	for (int i = 0; i < PACKS_NUM; i++) {
+		if (tmp != data_cache_t[i]) {
+			title[9] = i + '0';
+			OLED_WriteIn_16x8String(0, 0, 10, (unsigned char*)title);
+			break;
+		} else tmp++;
+	}
+	OLED_WriteIn_16x8String(0, 1, 9, (unsigned char*)title2);
+	while(1);
+}
+#endif
+//-------------------------ESC --- nscp collab test end---------------
+
 //---------------------self test end-------------------------------
 void ESC_Test_Init()
 {
@@ -1514,9 +1984,218 @@ void ESC_Test_Init()
 	//Self_Period_Change_Test();
 	//Self_Timer_DMA_Re_Test();
 	ESC_APP_Main();
+	//ESC_NSCP_Recv_Test();
 }
 
 
 
+#endif
+
+#ifdef ESC_NSCP_SENDER_TEST
+//ESC-NSCP_Sender_Test------------------------------------------------
+void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
+{
+	if (htim->Instance != TIM4) return;
+	HAL_TIM_Base_Stop_IT(htim);
+}
+void rcc_init_func()
+{
+	__HAL_RCC_TIM4_CLK_ENABLE();
+}
+void rcc_init()
+{
+	__HAL_RCC_DMA1_CLK_ENABLE();
+	__HAL_RCC_TIM2_CLK_ENABLE();
+	__HAL_RCC_GPIOA_CLK_ENABLE();
+}
+TIM_HandleTypeDef htmi_nscp_gap_conf;
+TIM_OC_InitTypeDef pwm_ch_conf;
+DMA_HandleTypeDef dma_han;
+TIM_HandleTypeDef pwm_conf;
+TIM_SlaveConfigTypeDef slav_conf;
+GPIO_InitTypeDef gpio_conf;
+typedef void (*post_handle_func)(NSCP_ConfigTypeDef*);
+post_handle_func post_func_ptr;
+
+void empty_post_handle(NSCP_ConfigTypeDef* conf)
+{
+	(void)conf;
+}
+void DMA1_Channel7_IRQHandler()
+{
+	HAL_DMA_IRQHandler(&dma_han);
+}
+DelayCounter_ConfigTypeDef gap_timer = {
+	.tim_conf = TIM4,
+	.rcc_init_func = rcc_init_func,
+	.ir_handle = TIM4_IRQn,
+	.tim_handle_func = DC_NULL,
+	.htim = &htmi_nscp_gap_conf
+};
+void TIM4_IRQHandler()
+{
+	DC_IRQ_Handle_Func(&gap_timer);
+}
+NSCP_ConfigTypeDef send_handle = {
+		.Channel = TIM_CHANNEL_2,
+		.one_period = 4,
+		.period = 5,//2.5us
+		.sampling_period = 2, //1us
+		.sda_pin = GPIO_PIN_1,
+		.tim_cc_id = TIM_DMA_ID_CC2,
+		.dma_ir_handle = DMA1_Channel7_IRQn,
+		.dma_conf = DMA1_Channel7,
+		.tim_conf = TIM2,
+		.sda_gpio_handle = GPIOA,
+		.func_handle = rcc_init,
+		.gap_timer = &gap_timer,
+		
+		.pwm_channel_handle = &pwm_ch_conf,
+		.dma_handle = &dma_han,
+		.pwm_handle = &pwm_conf,
+		.pwm_slave_handle = &slav_conf,
+		.sda_handle = &gpio_conf
+};
+void HAL_TIM_PWM_PulseFinishedCallback(TIM_HandleTypeDef *htim)
+{
+  if(htim->Instance == TIM2)
+  {
+    HAL_TIM_PWM_Stop_DMA(&pwm_conf, TIM_CHANNEL_2);
+		post_func_ptr(&send_handle);
+  }
+}
+volatile uint16_t throttle_value = 0;
+volatile unsigned char flash_status = 0;
+volatile unsigned char send_status = 0;
+EXTI_HandleTypeDef btn_add_handle;
+EXTI_HandleTypeDef btn_neg_handle;
+EXTI_HandleTypeDef btn_send_handle;
+EXTI_ConfigTypeDef btn_add_exti_conf = {
+	.GPIOSel = EXTI_GPIOA,
+	.Line = EXTI_LINE_6,
+	.Mode = EXTI_MODE_INTERRUPT,
+	.Trigger = EXTI_TRIGGER_FALLING,
+};
+EXTI_ConfigTypeDef btn_neg_exti_conf = {
+	.GPIOSel = EXTI_GPIOA,
+	.Line = EXTI_LINE_2,
+	.Mode = EXTI_MODE_INTERRUPT,
+	.Trigger = EXTI_TRIGGER_FALLING,
+};
+EXTI_ConfigTypeDef btn_send_exti_conf = {
+	.GPIOSel = EXTI_GPIOA,
+	.Line = EXTI_LINE_11,
+	.Mode = EXTI_MODE_INTERRUPT,
+	.Trigger = EXTI_TRIGGER_FALLING,
+};
+void EXTI9_5_IRQHandler()
+{
+	HAL_EXTI_IRQHandler(&btn_add_handle);
+}
+void EXTI2_IRQHandler()
+{
+	HAL_EXTI_IRQHandler(&btn_neg_handle);
+}
+void EXTI15_10_IRQHandler()
+{
+	HAL_EXTI_IRQHandler(&btn_send_handle);
+}
+void btn_add_func()
+{
+	//coding ...
+	//HAL_GPIO_WritePin(GPIOA, GPIO_PIN_7, GPIO_PIN_SET);
+	if (flash_status == 1) return;
+	if (throttle_value == 31) return;
+	throttle_value++;
+	flash_status = 1;
+}
+void btn_neg_func()
+{
+	//coding ...
+	//HAL_GPIO_WritePin(GPIOA, GPIO_PIN_7, GPIO_PIN_RESET);
+	if (flash_status == 1) return;
+	if (throttle_value == 0) return;
+	throttle_value--;
+	flash_status = 1;
+}
+void btn_send_func()
+{
+	//coding ...
+	//HAL_GPIO_TogglePin(GPIOA, GPIO_PIN_7);
+	if (send_status == 1) return;
+	send_status = 1;
+}
+void ESC_NSCP_Sender_Test1()
+{
+	//value init
+	char title[] = "val:";
+	unsigned char value[] = "A";
+	//gpio init
+	__HAL_RCC_GPIOA_CLK_ENABLE();
+	GPIO_InitTypeDef btn_add_conf = {
+		.Mode = GPIO_MODE_IT_FALLING,
+		.Pin = GPIO_PIN_6,
+		.Pull = GPIO_PULLUP,
+		.Speed = GPIO_SPEED_FREQ_HIGH,
+	};
+	GPIO_InitTypeDef led_conf = {
+		.Mode = GPIO_MODE_OUTPUT_PP,
+		.Pin = GPIO_PIN_7,
+		.Pull = GPIO_NOPULL,
+		.Speed = GPIO_SPEED_FREQ_HIGH,
+	};
+	HAL_GPIO_Init(GPIOA, &btn_add_conf);//btn_add - PA6
+	btn_add_conf.Pin = GPIO_PIN_2;
+	HAL_GPIO_Init(GPIOA, &btn_add_conf);//btn_neg - PA2
+	btn_add_conf.Pin = GPIO_PIN_11;
+	HAL_GPIO_Init(GPIOA, &btn_add_conf);//btn_send - PA11
+	HAL_GPIO_Init(GPIOA, &led_conf);//led - PA7
+	HAL_GPIO_WritePin(GPIOA, GPIO_PIN_7, GPIO_PIN_RESET);
+	//EXTI init
+	HAL_EXTI_SetConfigLine(&btn_add_handle, &btn_add_exti_conf);
+	HAL_EXTI_RegisterCallback(&btn_add_handle, HAL_EXTI_COMMON_CB_ID, btn_add_func);
+	HAL_EXTI_SetConfigLine(&btn_neg_handle, &btn_neg_exti_conf);
+	HAL_EXTI_RegisterCallback(&btn_neg_handle, HAL_EXTI_COMMON_CB_ID, btn_neg_func);
+	HAL_EXTI_SetConfigLine(&btn_send_handle, &btn_send_exti_conf);
+	HAL_EXTI_RegisterCallback(&btn_send_handle, HAL_EXTI_COMMON_CB_ID, btn_send_func);
+	//NVIC Init
+	HAL_NVIC_SetPriorityGrouping(NVIC_PRIORITYGROUP_2);
+	HAL_NVIC_SetPriority(EXTI9_5_IRQn, 1, 1);
+	HAL_NVIC_EnableIRQ(EXTI9_5_IRQn);
+	HAL_NVIC_SetPriority(EXTI2_IRQn, 1, 1);
+	HAL_NVIC_EnableIRQ(EXTI2_IRQn);
+	HAL_NVIC_SetPriority(EXTI15_10_IRQn, 1, 1);
+	HAL_NVIC_EnableIRQ(EXTI15_10_IRQn);
+	//oled init
+	IIC1_Init(0, 0);
+	SetIIC_Comm_Mode(1);//Polling mode
+	OLED_Init();
+	OLED_TurnOn_Screen();
+	OLED_Flash_Screen(0);
+	OLED_WriteIn_16x8String(0, 0, 4, (unsigned char*)title);
+	OLED_WriteIn_16x8String(4, 0, 1, value);
+	
+	//nscp init
+	post_func_ptr = NSCP_Sender_Trans_Post_Handle;
+	NSCP_Sender_Config_Init(&send_handle);
+	NSCP_Sender_Init(&send_handle);
+	//loop
+	while(1) {
+		if (flash_status == 1) {
+			flash_status = 0;
+			value[0] = 'A' + throttle_value;
+			OLED_WriteIn_16x8String(4, 0, 1, value);
+		}
+		if (send_status == 1) {
+			send_status = 0;
+			send_handle.data = throttle_value;
+			NSCP_Sender_Load_Data(&send_handle);
+			NSCP_Sender_Wait_For_Trans_Ready_Sync(&send_handle);
+			NSCP_Sender_Trans_Launch(&send_handle);
+			NSCP_Sender_Wait_For_Trans_Fin_Sync(&send_handle);
+		}
+	}
+}
+//ESC-NSCP_Sender_Test end--------------------------------------------
 #endif
 //------------------------esc test end----------------------------
